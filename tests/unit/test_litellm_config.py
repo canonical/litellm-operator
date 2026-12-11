@@ -308,3 +308,12 @@ def test_cache_tuning_is_the_operators():
     """FR-025: response cache settings other than its connection pass through."""
     rendered = render(models=MODEL, litellm_settings="{cache: true, cache_params: {ttl: 600}}")
     assert rendered.config["litellm_settings"]["cache_params"] == {"ttl": 600}
+
+
+def test_database_url_quotes_credentials():
+    from litellm_config import database_url
+
+    assert (
+        database_url("u", "a:b@c", "h1:5432,h2:5432", "litellm")
+        == "postgresql://u:a%3Ab%40c@h1:5432/litellm"
+    )
