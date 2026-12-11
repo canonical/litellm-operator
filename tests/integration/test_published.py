@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from conftest import APP, ARCH, MASTER_KEY, METADATA, MOCK_ANSWER
-from helpers import answer, chat, service_address
+from helpers import answer, chat, service_address, wait_for
 
 CHANNEL = os.environ.get("CHARM_CHANNEL", "")
 EXPECTED_REVISION = os.environ.get("EXPECTED_CHARM_REVISION", "")
@@ -54,4 +54,11 @@ def test_channel_serves_expected_revision(juju: jubilant.Juju):
 
 
 def test_answers(juju: jubilant.Juju):
-    assert answer(chat(service_address(juju, APP), "mock", MASTER_KEY)) == MOCK_ANSWER
+    # The pod joins the Service's endpoints a few seconds after the unit is
+    # active, and a Service without endpoints refuses connections meanwhile.
+    reply = wait_for(
+        lambda: answer(chat(service_address(juju, APP), "mock", MASTER_KEY)),
+        timeout=60,
+        what="the Service to answer",
+    )
+    assert reply == MOCK_ANSWER
