@@ -63,7 +63,11 @@ class LiteLLMCharm(ops.CharmBase):
         super().__init__(framework)
         self.container = self.unit.get_container(CONTAINER)
         self._stored.set_default(cost_map_fallback="")
-        self.ingress = IngressPerAppRequirer(self, relation_name=INGRESS_RELATION, port=PORT)
+        # Traefik publishes the app under /<model>-<app>/. LiteLLM serves from /,
+        # so the prefix is stripped before a request reaches it (FR-011).
+        self.ingress = IngressPerAppRequirer(
+            self, relation_name=INGRESS_RELATION, port=PORT, strip_prefix=True
+        )
 
         for event in (
             self.on[CONTAINER].pebble_ready,
@@ -123,6 +127,9 @@ class LiteLLMCharm(ops.CharmBase):
         self.unit.set_ports(PORT)
         # Wait for the restarted workload, so that this hook's status is current.
         _wait_ready(timeout=60)
+        # The previous configuration's price map result no longer applies (FR-031).
+        self._stored.cost_map_fallback = ""
+        self._check_cost_map(rendered.environment.get("LITELLM_MASTER_KEY", ""))
 
     def _desired_state(self) -> litellm_config.Rendered:
         """Derive the workload's configuration, or raise :class:`StatusError`."""

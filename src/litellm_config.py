@@ -25,7 +25,7 @@ CREDENTIAL_PREFIX = "LITELLM_CREDENTIAL_"
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
 _SECRET_KEY = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 
-# Fields of a structured model entry (data-model.md) and where each one goes.
+# Fields of a structured model entry (FR-002 in requirements.md) and where each one goes.
 _ENTRY_FIELDS = {
     "name",
     "model",

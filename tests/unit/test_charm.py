@@ -111,7 +111,10 @@ def test_plans_the_workload(ctx):
 
 
 def test_config_change_restarts_the_service(ctx):
-    """FR-008: a changed model changes the service, so the replan restarts it."""
+    """FR-008: a changed model changes the service environment.
+
+    Pebble restarts a service whose plan changed on replan, so this is what
+    makes the change apply. The restart itself is Pebble's behavior."""
     first = ctx.run(ctx.on.pebble_ready(_container()), _state(_container()))
     digest = first.get_container(CONTAINER).plan.services[SERVICE].environment
     container = first.get_container(CONTAINER)
@@ -176,3 +179,52 @@ def test_proxy_change_on_update_status(ctx, monkeypatch):
     out = ctx.run(ctx.on.update_status(), _state(_running()))
     service = out.get_container(CONTAINER).plan.services[SERVICE]
     assert service.environment["HTTPS_PROXY"] == "http://squid:3128"
+
+
+class _Response:
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, *args):
+        return self.body
+
+
+def test_price_map_check_reads_the_fallback_reason(ctx, monkeypatch):
+    """FR-031: the fallback reason LiteLLM reports is what status shows."""
+    seen = {}
+
+    def urlopen(request, timeout):
+        seen["auth"] = request.headers.get("Authorization")
+        return _Response(b'{"source": "local", "fallback_reason": "too small"}')
+
+    monkeypatch.setattr(charm_module.urllib.request, "urlopen", urlopen)
+    out = ctx.run(ctx.on.update_status(), _state(_running()))
+    assert out.unit_status == ActiveStatus("model-cost-map-url not used, bundled price map in use")
+    assert seen["auth"] == "Bearer sk-master"
+
+
+def test_new_configuration_rechecks_the_price_map(ctx, monkeypatch):
+    """FR-031: a fallback from the previous configuration does not outlive it."""
+    monkeypatch.setattr(
+        charm_module.urllib.request,
+        "urlopen",
+        lambda request, timeout: _Response(b'{"source": "remote", "fallback_reason": null}'),
+    )
+    stale = testing.StoredState(owner_path="LiteLLMCharm", content={"cost_map_fallback": "x"})
+    out = ctx.run(ctx.on.config_changed(), _state(_running(), stored_states={stale}))
+    assert out.unit_status == ActiveStatus()
+
+
+def test_ingress_strips_the_path_prefix(ctx):
+    """FR-011: Traefik strips /<model>-<app> before requests reach LiteLLM."""
+    relation = testing.Relation("ingress", remote_app_name="traefik")
+    out = ctx.run(ctx.on.relation_changed(relation), _state(_running(), relations={relation}))
+    data = out.get_relation(relation.id).local_app_data
+    assert data["strip-prefix"] == "true"
+    assert data["port"] == str(PORT)
