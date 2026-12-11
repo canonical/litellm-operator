@@ -39,7 +39,9 @@ def _stop_like_pebble(tmp_path, on_term: str, force_after: int) -> tuple[int, fl
     pidfile = tmp_path / "pid"
     command = workload.stop_wrapper(stop_delay=0, force_after=force_after)
     command += " " + shlex.join([sys.executable, "-c", CHILD, str(pidfile), on_term])
-    shell = subprocess.Popen(command, shell=True, start_new_session=True)
+    # Split the command as Pebble does and run it directly, without another shell
+    # in between: dash, Ubuntu's /bin/sh, would not hand over to the wrapper.
+    shell = subprocess.Popen(shlex.split(command), start_new_session=True)
     while not pidfile.exists() or not pidfile.read_text():
         time.sleep(0.05)
     child = int(pidfile.read_text())
