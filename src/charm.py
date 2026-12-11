@@ -245,6 +245,7 @@ class LiteLLMCharm(ops.CharmBase):
             return
         if self._serving() and self._planned_digest() == rendered.digest:
             self._record_database_use(rendered)
+            self._rejoin_if_stranded()
             return
         # Logged once per applied configuration, not on every hook.
         for setting in rendered.conflicts:
@@ -254,6 +255,17 @@ class LiteLLMCharm(ops.CharmBase):
             self.rollingops.request_async_lock("restart")
             return
         self._apply(rendered, drain=False)
+
+    def _rejoin_if_stranded(self) -> None:
+        """Remove a drain file that an interrupted restart left behind.
+
+        A hook that failed between draining and rejoining, for example when Pebble
+        was unreachable during the restart, leaves LiteLLM running with the new
+        configuration but out of the Service. Nothing else would bring it back.
+        """
+        if self.container.exists(DRAIN_FILE) and _ready():
+            logger.warning("LiteLLM is ready but still drained: rejoining the Service")
+            self.container.remove_path(DRAIN_FILE, recursive=True)
 
     def _restart(self) -> OperationResult:
         """Apply the configuration while holding the restart lock."""
@@ -312,6 +324,7 @@ class LiteLLMCharm(ops.CharmBase):
         # The previous configuration's price map result no longer applies (FR-031).
         self._stored.cost_map_fallback = ""
         self._check_cost_map(rendered.environment.get("LITELLM_MASTER_KEY", ""))
+        self._check_store(rendered.environment)
         self.container.remove_path(DRAIN_FILE, recursive=True)
         if rejoin:
             # Keep the restart lock, and this hook's status, until the unit is back
@@ -528,6 +541,9 @@ class LiteLLMCharm(ops.CharmBase):
         # The charm container shares the pod's network.
         if check is None or check.status != ops.pebble.CheckStatus.UP or not _ready():
             event.add_status(ops.WaitingStatus("waiting for LiteLLM to become ready"))
+            return
+        if self.container.exists(DRAIN_FILE):
+            event.add_status(ops.WaitingStatus("out of the Service, rejoining"))
             return
         if self._database_pending:
             event.add_status(ops.WaitingStatus("waiting for the database relation"))

@@ -109,7 +109,9 @@ def test_config_change_under_load(juju: jubilant.Juju, deployed, upstream: Upstr
             timeout=10 * 60,
             what="every unit to serve the new model",
         )
-        assert time.monotonic() - started < 10 * 60
+        # SC-002: 60 seconds per unit, as the units restart one at a time.
+        elapsed = time.monotonic() - started
+        assert elapsed < 3 * 60, f"every unit served the change after {elapsed:.0f} s"
         juju.wait(lambda status: jubilant.all_active(status, APP), delay=5)
     assert load.failure_rate < MAX_FAILURE_RATE, load
 

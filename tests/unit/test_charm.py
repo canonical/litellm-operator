@@ -3,6 +3,7 @@
 """State-transition tests for the LiteLLM charm."""
 
 import dataclasses
+import os
 
 import pytest
 from ops import ActiveStatus, BlockedStatus, MaintenanceStatus, WaitingStatus, pebble, testing
@@ -570,3 +571,31 @@ def test_restart_waits_to_rejoin_the_service(ctx, monkeypatch):
     )
     ctx.run(ctx.on.config_changed(), _state(stopped))
     assert waits == ["probe", "probe"]
+
+
+def test_stranded_drain_file_is_removed(ctx, tmp_path):
+    """A restart interrupted after draining does not keep the unit out for good."""
+    first = ctx.run(ctx.on.config_changed(), _state(_container(), planned_units=1))
+    drain_dir = tmp_path / "drain"
+    drain_dir.mkdir()
+    drain = drain_dir / os.path.basename(DRAIN_FILE)
+    drain.write_text("")
+    container = dataclasses.replace(
+        first.get_container(CONTAINER),
+        service_statuses={SERVICE: pebble.ServiceStatus.ACTIVE},
+        check_infos=_running().check_infos,
+        mounts={"drain": testing.Mount(location=os.path.dirname(DRAIN_FILE), source=drain_dir)},
+    )
+    out = ctx.run(ctx.on.update_status(), dataclasses.replace(first, containers={container}))
+    assert not drain.exists()
+    assert out.unit_status == ActiveStatus()
+
+
+def test_applying_a_configuration_rechecks_the_store(ctx):
+    """FR-029: an unreachable store reported before does not outlive a new configuration."""
+    stale = testing.StoredState(owner_path="LiteLLMCharm", content={"store_unreachable": True})
+    out = ctx.run(
+        ctx.on.config_changed(),
+        _state(_container(), planned_units=1, stored_states={stale}),
+    )
+    assert out.unit_status == ActiveStatus()
