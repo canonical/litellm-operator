@@ -25,6 +25,12 @@ ENTRYPOINT = "/app/docker/prod_entrypoint.sh"
 # LiteLLM keeps serving this long after Kubernetes stops its pod, while
 # kube-proxy stops routing to it, like a preStop sleep (architecture.md, Workload).
 STOP_DELAY_SECONDS = 3
+# Pebble SIGKILLs the service's process group this long after SIGTERM. LiteLLM
+# runs in its own session, outside that group, so the stop wrapper kills it
+# itself FORCE_STOP_MARGIN_SECONDS before then: an open request must not keep
+# the old process alive and the new one from starting.
+KILL_DELAY_SECONDS = 15
+FORCE_STOP_MARGIN_SECONDS = 2
 CONFIG_DIR = "/etc/litellm"
 CONFIG_PATH = f"{CONFIG_DIR}/config.yaml"
 

@@ -15,6 +15,8 @@ from defaults import (
     DRAIN_CHECK,
     DRAIN_FILE,
     ENTRYPOINT,
+    FORCE_STOP_MARGIN_SECONDS,
+    KILL_DELAY_SECONDS,
     LIVENESS_PATH,
     PORT,
     READINESS_PATH,
@@ -27,13 +29,30 @@ from defaults import (
 
 DIGEST_VARIABLE = "LITELLM_CHARM_CONFIG_DIGEST"
 
-# Pebble stops a service by signalling its process group. LiteLLM runs in its
-# own session, and gets the signal STOP_DELAY_SECONDS after the shell does.
-STOP_WRAPPER = (
-    "/bin/sh -c '"
-    'setsid "$0" "$@" & child=$!; '
-    f'trap "sleep {STOP_DELAY_SECONDS}; kill -TERM $child" TERM; '
-    "wait $child; while kill -0 $child 2>/dev/null; do wait $child; done'"
+
+def stop_wrapper(stop_delay: int, force_after: int) -> str:
+    """A shell prefix that runs its arguments in their own session.
+
+    Pebble stops a service by signalling its process group. The command runs in
+    its own session and gets SIGTERM ``stop_delay`` seconds after the shell does.
+    If it is still running ``force_after`` seconds after that, for example while
+    LiteLLM waits for a long streamed response, it gets SIGKILL: Pebble's own
+    SIGKILL reaches only the shell's group, so without this the command would
+    outlive the stop and the restarted service could not start.
+    """
+    return (
+        "/bin/sh -c '"
+        f"stop() {{ sleep {stop_delay}; kill -TERM $child 2>/dev/null; n=0; "
+        f"while kill -0 $child 2>/dev/null && [ $n -lt {force_after} ]; do "
+        "sleep 1; n=$((n+1)); done; "
+        "kill -KILL $child 2>/dev/null; }; "
+        'setsid "$0" "$@" & child=$!; trap stop TERM; '
+        "wait $child; while kill -0 $child 2>/dev/null; do wait $child; done'"
+    )
+
+
+STOP_WRAPPER = stop_wrapper(
+    STOP_DELAY_SECONDS, KILL_DELAY_SECONDS - STOP_DELAY_SECONDS - FORCE_STOP_MARGIN_SECONDS
 )
 
 
@@ -74,8 +93,8 @@ def build_layer(environment: Mapping[str, str], config_digest: str) -> ops.pebbl
                 "working-dir": WORKING_DIR,
                 "environment": {**environment, DIGEST_VARIABLE: config_digest},
                 "on-check-failure": {ALIVE_CHECK: "restart"},
-                # Longer than STOP_DELAY_SECONDS and LiteLLM's own shutdown.
-                "kill-delay": "15s",
+                # The stop wrapper kills LiteLLM before this runs out.
+                "kill-delay": f"{KILL_DELAY_SECONDS}s",
             }
         },
         "checks": {
