@@ -159,6 +159,8 @@ class Load:
         self.address, self.model, self.key = address, model, key
         self.interval = 1 / rate
         self.total = 0
+        # Wall-clock start times of every request.
+        self.start_times: list[float] = []
         self.failures: list[str] = []
         # Wall-clock times of failed requests, comparable with Kubernetes timestamps.
         self.failure_times: list[float] = []
@@ -169,6 +171,7 @@ class Load:
         while not self._stop.is_set():
             started = time.time()
             self.total += 1
+            self.start_times.append(started)
             try:
                 response = chat(self.address, self.model, self.key, timeout=30)
                 if response.status != 200:
@@ -178,6 +181,12 @@ class Load:
                 self.failures.append(repr(exc))
                 self.failure_times.append(started)
             self._stop.wait(max(0.0, self.interval - (time.time() - started)))
+
+    def failure_rate_since(self, since: float) -> float:
+        """The share of requests started at or after ``since`` that failed."""
+        sent = sum(1 for t in self.start_times if t >= since)
+        failed = sum(1 for t in self.failure_times if t >= since)
+        return failed / sent if sent else 0.0
 
     @property
     def failure_seconds(self) -> float:

@@ -20,7 +20,7 @@ import jubilant
 import pytest
 
 from conftest import APP, MASTER_KEY, Upstream, credentials
-from helpers import Load, answer, chat, kubectl, namespace, service_address
+from helpers import Load, answer, chat, kubectl, namespace, service_address, unit_address
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("MULTINODE") != "1", reason="needs MULTINODE=1 and a 3-node cluster"
@@ -87,11 +87,11 @@ def test_units_on_separate_nodes(juju: jubilant.Juju, deployed):
     assert len(set(nodes)) == 3, nodes
 
 
-def test_node_loss(juju: jubilant.Juju, deployed):
+def test_node_loss(juju: jubilant.Juju, controller: str, deployed):
     """FR-015, SC-013, US-3 scenario 7: losing a node, then getting it back."""
     busy = {
         pod["spec"]["nodeName"]
-        for pod in _pods(namespace(juju)) + _pods(f"controller-{juju.model.split(':')[0]}")
+        for pod in _pods(namespace(juju)) + _pods(f"controller-{controller}")
         # The model operators only matter for deploying, not for serving.
         if pod["metadata"]["labels"].get("app.kubernetes.io/name") != APP
         and not pod["metadata"]["name"].startswith("modeloperator")
@@ -119,7 +119,24 @@ def test_node_loss(juju: jubilant.Juju, deployed):
         time.sleep(OBSERVE_SECONDS)
     late = [t for t in load.failure_times if t > lost_at + RECOVERY_SECONDS]
     assert not late, f"{len(late)} requests failed after {RECOVERY_SECONDS}s: {load.failures}"
-    assert load.failure_rate < MAX_FAILURE_RATE, (load.failure_rate, load.failures)
+    # SC-013 counts the 5 minutes after the loss, not the requests before it.
+    rate = load.failure_rate_since(lost_at)
+    assert rate < MAX_FAILURE_RATE, (rate, load.failures)
 
-    # The node returns after OUTAGE_SECONDS. Its unit is active within 5 minutes.
-    juju.wait(lambda status: jubilant.all_active(status, APP), timeout=OUTAGE_SECONDS + 5 * 60)
+    # The node returns OUTAGE_SECONDS after the cut. SC-013: every unit is active
+    # within 5 minutes of that, and the unit on the cut node serves again.
+    returned_at = lost_at + OUTAGE_SECONDS
+    juju.wait(
+        lambda status: jubilant.all_active(status, APP),
+        timeout=max(0.0, returned_at + 5 * 60 - time.time()),
+    )
+    pod = next(
+        pod
+        for pod in _pods(namespace(juju))
+        if pod["spec"]["nodeName"] == candidates[0]
+        and pod["metadata"]["labels"].get("app.kubernetes.io/name") == APP
+    )
+    conditions = {c["type"]: c["status"] for c in pod["status"].get("conditions", [])}
+    assert conditions.get("Ready") == "True", conditions
+    unit = pod["metadata"]["name"].replace(f"{APP}-", f"{APP}/", 1)
+    assert answer(chat(unit_address(juju, unit), "chat", MASTER_KEY))

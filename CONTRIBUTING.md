@@ -66,7 +66,7 @@ lxc exec litellm-it --cwd /root/litellm-operator -- env \
 The node-loss tests need 3 nodes. Build a cluster of 3 LXD VMs and run them from the first VM:
 
 ```bash
-tests/integration/multinode/setup.sh   # prints the VM and controller names
+bash tests/integration/multinode/setup.sh   # prints the VM and controller names
 lxc file push -r . litellm-mn-0/root/litellm-operator   # with the packed charm
 lxc exec litellm-mn-0 --cwd /root/litellm-operator -- env \
   JUJU_CONTROLLER=litellm-mn MULTINODE=1 \

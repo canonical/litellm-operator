@@ -14,6 +14,7 @@ Environment:
     KEEP_MODELS                  optional. "1" keeps models after the run
     LITELLM_TEST_UPSTREAM_URL    optional. OpenAI-compatible server, ending in /v1
     LITELLM_TEST_UPSTREAM_MODEL  optional. A model that server serves
+    MULTINODE                    optional. "1" runs the node loss tests on a 3-node cluster
 """
 
 from __future__ import annotations
