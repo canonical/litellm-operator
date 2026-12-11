@@ -20,9 +20,12 @@ Store the master key, which clients use to call the proxy, and any upstream API 
 
 ```shell
 juju add-secret litellm-credentials master-key=sk-<random> openai=sk-<openai key>
-juju deploy litellm --channel edge --config credentials-secret=<secret URI>
+juju deploy litellm --channel edge
 juju grant-secret litellm-credentials litellm
+juju config litellm credentials-secret=<secret URI>
 ```
+
+Grant the secret before setting `credentials-secret`. Juju runs no hook when a secret is granted, so a unit configured first stays blocked until its next `update-status`, up to 5 minutes later.
 
 Configure models. Each entry has the name clients use (`name`), the LiteLLM provider and model (`model`), optionally the upstream address (`api-base`), the secret key holding its API key (`credential`) and token prices (`input-cost-per-token`, `output-cost-per-token`):
 
@@ -87,7 +90,6 @@ Spend is calculated from the price map bundled in the image. Set prices on a mod
 | `log-level` | `INFO` | Workload log level. |
 | `log-request-content` | `false` | Whether prompts and completions may be logged. |
 | `drop-params` | `false` | Drop request parameters an upstream does not support. |
-| `max-request-size-mb` | `0` | Largest request accepted, 0 for no limit. |
 | `serve-without-database` | `false` | Keep serving master key requests while the database is down. |
 | `spend-logs` | `true` | Write a spend log entry per request. |
 | `model-cost-map-url` | | Address of a full price map to use instead of the bundled one. |
@@ -103,7 +105,7 @@ Other LiteLLM settings go into `litellm-settings` and `router-settings` as YAML,
 ## Security
 
 - Keys reach the workload as environment variables and never appear in `juju config`, status, logs or the configuration file.
-- Every request needs the master key or a virtual key.
+- API requests need the master key or a virtual key. `GET /health/liveliness` and `GET /health/readiness` answer without a key, and readiness says whether the database and the store are connected.
 - Prompts and completions are not logged unless `log-request-content` is set.
 - The proxy makes no network calls at startup beyond the upstreams, the database, the store and a configured price map.
 

@@ -19,7 +19,7 @@ Applications that call several model servers each need the addresses, credential
 - **FR-002**: THE SYSTEM SHALL accept models as structured entries and validate each one. An entry has:
   - the public name clients use
   - the upstream provider and model
-  - the upstream address
+  - optionally, the upstream address
   - optionally, the name of a credential in the secret
   - optionally, input and output token prices
 - **FR-003**: THE SYSTEM SHALL accept additional raw LiteLLM `model_list` entries and serve them together with the structured entries.
@@ -59,7 +59,6 @@ Applications that call several model servers each need the addresses, credential
   - the log level
   - whether request and response content is logged, off by default
   - dropping parameters an upstream does not support
-  - the maximum request size
   - whether requests with the master key are served while the database is unavailable
   - whether spend logs are written
 - **FR-025**: THE SYSTEM SHALL accept raw LiteLLM `litellm_settings`, `router_settings` and environment variables through passthrough options, with named options taking precedence.
@@ -73,7 +72,7 @@ Applications that call several model servers each need the addresses, credential
 
 ## Key Entities
 
-- **Model entry**: one routable model, structured or raw, with a public name, an upstream provider and model, an upstream address, an optional credential name and optional token prices.
+- **Model entry**: one routable model, structured or raw, with a public name, an upstream provider and model, an optional upstream address, an optional credential name and optional token prices.
 - **Credentials secret**: a Juju secret holding the master key, the encryption key and named upstream API keys.
 - **Virtual key**: a key issued through the proxy, with an optional team and budget, stored in the database.
 - **Shared state store**: a Redis-compatible store, required with more than one unit, holding the counters, routing state, cooldowns and cache every unit shares.
@@ -82,7 +81,7 @@ Applications that call several model servers each need the addresses, credential
 ## Success Criteria
 
 - **SC-001**: An operator goes from an empty model to an endpoint that answers a chat completion with 1 secret and at most 3 Juju commands, in under 10 minutes on a prepared controller.
-- **SC-002**: A configuration change, including models, named options and passthrough settings, is served by every unit within 60 seconds of `juju config` returning.
+- **SC-002**: A configuration change, including models, named options and passthrough settings, is served by a single unit within 60 seconds of `juju config` returning, and by every unit of an application with more units, which restart one at a time, within 60 seconds per unit.
 - **SC-003**: 100% of requests without a valid master key or virtual key are refused while a master key is set.
 - **SC-004**: 0 occurrences of the master key or an upstream key in `juju config`, `juju status` and the workload and charm logs during the integration tests.
 - **SC-005**: Proxying adds less than 100 ms to the time to first token compared with calling the upstream directly, measured from the same VM.
@@ -101,11 +100,13 @@ Applications that call several model servers each need the addresses, credential
 
 - A structured entry and a raw entry with the same public name form one load-balanced group, as LiteLLM treats them.
 - A secret that is not granted to the application, or is removed, blocks the unit with a message naming the secret.
+- With neither `credentials-secret` nor any model set, the unit blocks for the missing secret rather than waiting for models, because it could not serve once models were configured.
 - An unreachable upstream fails requests to that model with an upstream error. The proxy stays up and other models are unaffected.
 - A passthrough setting that conflicts with a named option loses to the named option, and the conflict is logged.
 - A lost node keeps receiving requests until Kubernetes marks it not ready, so requests that land on it in that window fail. Its unit cannot start elsewhere while the node is unreachable, because Juju runs units as stateful pods bound to their identity.
 - The model's no-proxy setting can exclude a local model server from the HTTP proxy.
 - An unreachable database is reported in status, and requests with the master key keep succeeding.
+- A database relation whose credentials are not published yet changes nothing: the unit keeps serving as before and its status says it is waiting for the database.
 - A configured price map that is unreachable, not in LiteLLM's format, or much smaller than the bundled map is not used, and the unit status says so.
 - Removing the store relation while more than one unit runs blocks the units as if no store had been related.
 - A new pod joins the Service before the charm can check its workload, so requests that reach it fail until the charm takes it out again, about 10 seconds after it starts. Pod deletion, scaling up and refresh start new pods.

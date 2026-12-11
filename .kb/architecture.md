@@ -39,10 +39,10 @@ The workload is the upstream `ghcr.io/berriai/litellm-non_root` image, pinned by
 
 Configuration changes restart the workload through the rolling restart lock, never on every unit at once. Every restart drains first: the charm creates the drain file, waits for the unit to leave the Service, restarts LiteLLM, waits until it is ready, and removes the file. Do not restart the `litellm` service any other way.
 
-
 ## §9 - A leaving unit stands still
 
 When a relation-departed hook names this unit as the departing one, the unit is being removed. It records that and stops reconciling, so that its relations going away never stop or restart LiteLLM while its pod is still in the Service. Kubernetes takes the pod out of the Service when it stops it.
+
 
 # Concepts
 
