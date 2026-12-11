@@ -113,4 +113,10 @@ def test_losing_the_database_blocks(juju: jubilant.Juju, deployed):
 
     juju.run(f"{APP}/leader", "continue-without-database")
     juju.wait(lambda status: jubilant.all_active(status, APP))
-    assert answer(chat(service_address(juju, APP), "chat", MASTER_KEY))
+    # The pod rejoins the Service's endpoints a few seconds after the unit is
+    # active, and a Service without endpoints refuses connections meanwhile.
+    wait_for(
+        lambda: answer(chat(service_address(juju, APP), "chat", MASTER_KEY)),
+        timeout=60,
+        what="the Service to answer with the master key",
+    )
