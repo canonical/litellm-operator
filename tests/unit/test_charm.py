@@ -319,12 +319,41 @@ def test_master_key_only_without_database(ctx):
     assert "DATABASE_URL" not in env and "LITELLM_SALT_KEY" not in env
 
 
-def test_waits_for_database_credentials(ctx):
+def test_keeps_serving_while_the_database_has_no_credentials(ctx):
+    """FR-017: relating a database that is not ready yet does not stop the proxy."""
     out = ctx.run(
-        ctx.on.config_changed(),
-        _state(_container(), secret=_secret(DB_SECRET), relations={_database({})}),
+        ctx.on.update_status(),
+        _state(_running(), secret=_secret(DB_SECRET), relations={_database({}), _peers()}),
     )
     assert out.unit_status == WaitingStatus("waiting for the database relation")
+    container = out.get_container(CONTAINER)
+    assert container.service_statuses[SERVICE] == pebble.ServiceStatus.ACTIVE
+    assert "DATABASE_URL" not in container.plan.services[SERVICE].environment
+
+
+def test_waits_for_credentials_of_a_database_in_use(ctx):
+    """FR-018: once the database holds data, the unit does not serve without it."""
+    out = ctx.run(
+        ctx.on.config_changed(),
+        _state(
+            _running(),
+            secret=_secret(DB_SECRET),
+            relations={_database({}), _peers({"database-used": "true"})},
+        ),
+    )
+    assert out.unit_status == WaitingStatus("waiting for the database relation")
+    assert out.get_container(CONTAINER).service_statuses[SERVICE] == pebble.ServiceStatus.INACTIVE
+
+
+def test_database_use_is_recorded_only_once_ready(ctx, workload_ready):
+    """A database LiteLLM never became ready with is not recorded as in use."""
+    workload_ready["ready"] = False
+    out = ctx.run(
+        ctx.on.config_changed(),
+        _state(_container(), secret=_secret(DB_SECRET), relations={_database(), _peers()}),
+    )
+    peers = next(r for r in out.relations if r.endpoint == "litellm-peers")
+    assert "database-used" not in peers.local_app_data
 
 
 def test_database_needs_an_encryption_key(ctx):
@@ -355,7 +384,10 @@ def test_relation_broken_blocks(ctx):
         relations={database, _peers({"database-used": "true"})},
     )
     out = ctx.run(ctx.on.relation_broken(database), state)
-    assert isinstance(out.unit_status, BlockedStatus)
+    assert out.unit_status == BlockedStatus(
+        "database relation removed: relate postgresql again, or run continue-without-database"
+    )
+    assert out.get_container(CONTAINER).service_statuses[SERVICE] == pebble.ServiceStatus.INACTIVE
 
 
 def test_continue_without_database(ctx):

@@ -94,6 +94,9 @@ class LiteLLMCharm(ops.CharmBase):
         # Set while the database relation is being removed: in its
         # relation-broken hook the relation is still listed.
         self._database_broken = False
+        # Set while a related database has not published credentials yet and
+        # the unit keeps serving without one.
+        self._database_pending = False
 
         for event in (
             self.on[CONTAINER].pebble_ready,
@@ -162,9 +165,8 @@ class LiteLLMCharm(ops.CharmBase):
             logger.info("Not running LiteLLM: %s", exc.status.message)
             self._stop()
             return
-        if "DATABASE_URL" in rendered.environment:
-            self._record_database_use(rendered.environment["LITELLM_SALT_KEY"])
         if self._serving() and self._planned_digest() == rendered.digest:
+            self._record_database_use(rendered)
             return
         # Logged once per applied configuration, not on every hook.
         for setting in rendered.conflicts:
@@ -187,6 +189,7 @@ class LiteLLMCharm(ops.CharmBase):
         self.unit.set_ports(PORT)
         # Wait for the restarted workload, so that this hook's status is current.
         _wait_ready(timeout=60)
+        self._record_database_use(rendered)
         # The previous configuration's price map result no longer applies (FR-031).
         self._stored.cost_map_fallback = ""
         self._check_cost_map(rendered.environment.get("LITELLM_MASTER_KEY", ""))
@@ -241,7 +244,13 @@ class LiteLLMCharm(ops.CharmBase):
             data.get("endpoints"),
         )
         if not (username and password and endpoints):
-            raise StatusError(ops.WaitingStatus("waiting for the database relation"))
+            peers = self._peer_data() or {}
+            if peers.get(DATABASE_USED):
+                raise StatusError(ops.WaitingStatus("waiting for the database relation"))
+            # Nothing is stored yet: keep serving with the master key until the
+            # database publishes its credentials (FR-017).
+            self._database_pending = True
+            return ""
         return litellm_config.database_url(
             username, password, endpoints, data.get("database") or DATABASE_NAME
         )
@@ -250,8 +259,16 @@ class LiteLLMCharm(ops.CharmBase):
         relation = self.model.get_relation(PEER_RELATION)
         return None if relation is None else relation.data[self.app]
 
-    def _record_database_use(self, key: str) -> None:
-        """Remember that the database holds data, and under which key (FR-018, FR-021)."""
+    def _record_database_use(self, rendered: litellm_config.Rendered) -> None:
+        """Remember that the database holds data, and under which key (FR-018, FR-021).
+
+        Recorded once LiteLLM has been ready with the database, so a database it
+        never managed to use does not have to be released with
+        continue-without-database.
+        """
+        if "DATABASE_URL" not in rendered.environment or not _ready():
+            return
+        key = rendered.environment["LITELLM_SALT_KEY"]
         peers = self._peer_data()
         if peers is None or not self.unit.is_leader():
             return
@@ -326,6 +343,9 @@ class LiteLLMCharm(ops.CharmBase):
         # The charm container shares the pod's network.
         if check is None or check.status != ops.pebble.CheckStatus.UP or not _ready():
             event.add_status(ops.WaitingStatus("waiting for LiteLLM to become ready"))
+            return
+        if self._database_pending:
+            event.add_status(ops.WaitingStatus("waiting for the database relation"))
             return
         if self._stored.cost_map_fallback:
             event.add_status(
