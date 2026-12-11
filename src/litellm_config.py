@@ -37,12 +37,27 @@ LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 # Settings the charm manages, refused in the passthrough options (FR-022).
 OWNED_ROUTER_SETTINGS = frozenset({"redis_host", "redis_port", "redis_password", "redis_url"})
-OWNED_LITELLM_SETTINGS = frozenset({"cache_params"})
+OWNED_LITELLM_SETTINGS: frozenset[str] = frozenset()
+# The response cache's connection, by LiteLLM's cache_params names. Other
+# cache_params, such as ttl, stay the operator's to set.
+OWNED_CACHE_PARAMS = frozenset(
+    {
+        "host",
+        "port",
+        "username",
+        "password",
+        "url",
+        "redis_startup_nodes",
+        "sentinel_nodes",
+        "sentinel_password",
+        "service_name",
+    }
+)
 OWNED_ENVIRONMENT = frozenset(
     {
         "LITELLM_MASTER_KEY",
         "LITELLM_SALT_KEY",
-        "DATABASE_URL",
+        "DIRECT_URL",
         "STORE_MODEL_IN_DB",
         "PORT",
         "NUM_WORKERS",
@@ -52,7 +67,9 @@ OWNED_ENVIRONMENT = frozenset(
         "LITELLM_CHARM_CONFIG_DIGEST",
     }
 )
-OWNED_ENVIRONMENT_PREFIXES = ("REDIS_", CREDENTIAL_PREFIX)
+# LiteLLM also builds its database address from DATABASE_HOST, DATABASE_USERNAME,
+# DATABASE_PASSWORD and DATABASE_NAME, so the whole prefix is the charm's.
+OWNED_ENVIRONMENT_PREFIXES = ("REDIS_", "DATABASE_", CREDENTIAL_PREFIX)
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # Fields of a structured model entry (FR-002 in requirements.md) and where each one goes.
@@ -139,6 +156,14 @@ def render(inputs: Inputs) -> Rendered:
     router_settings = _load_mapping(inputs.router_settings, "router-settings")
     extra_env = _load_environment(inputs.extra_env)
     _refuse_owned("litellm-settings", litellm_settings, OWNED_LITELLM_SETTINGS)
+    cache_params = litellm_settings.get("cache_params")
+    if cache_params is not None and not isinstance(cache_params, dict):
+        raise ConfigError("litellm-settings cache_params must be a mapping")
+    for key in sorted(cache_params or {}):
+        if key in OWNED_CACHE_PARAMS:
+            raise ConfigError(
+                f"litellm-settings must not set cache_params.{key}, the charm manages it"
+            )
     _refuse_owned("router-settings", router_settings, OWNED_ROUTER_SETTINGS)
     for name in extra_env:
         if name in OWNED_ENVIRONMENT or name.startswith(OWNED_ENVIRONMENT_PREFIXES):
@@ -198,11 +223,14 @@ def _named_settings(options: Mapping[str, Any]) -> dict[str, Any]:
     if strategy not in ROUTING_STRATEGIES:
         raise ConfigError(f"routing-strategy must be one of {', '.join(ROUTING_STRATEGIES)}")
     router["routing_strategy"] = strategy
-    for option, key in (("num-retries", "num_retries"), ("request-timeout", "request_timeout")):
+    for option, key, least in (
+        ("num-retries", "num_retries", 0),
+        ("request-timeout", "request_timeout", 1),
+    ):
         value = options.get(option)
         if value is not None:
-            if int(value) < 0:
-                raise ConfigError(f"{option} must be 0 or more")
+            if int(value) < least:
+                raise ConfigError(f"{option} must be {least} or more")
             litellm[key] = int(value)
     if options.get("drop-params"):
         litellm["drop_params"] = True

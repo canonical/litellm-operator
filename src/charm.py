@@ -122,6 +122,9 @@ class LiteLLMCharm(ops.CharmBase):
             return
         if self._serving() and self._planned_digest() == rendered.digest:
             return
+        # Logged once per applied configuration, not on every hook.
+        for setting in rendered.conflicts:
+            logger.warning("A named option overrides %s from a passthrough option", setting)
 
         self.container.make_dir(
             CONFIG_DIR, make_parents=True, permissions=0o750, user_id=0, group_id=WORKLOAD_UID
@@ -160,10 +163,7 @@ class LiteLLMCharm(ops.CharmBase):
         try:
             if not litellm_config.has_models(inputs):
                 raise StatusError(ops.WaitingStatus("waiting for model configuration"))
-            rendered = litellm_config.render(inputs)
-            for setting in rendered.conflicts:
-                logger.warning("A named option overrides %s from a passthrough option", setting)
-            return rendered
+            return litellm_config.render(inputs)
         except litellm_config.ConfigError as exc:
             raise StatusError(ops.BlockedStatus(str(exc))) from exc
 

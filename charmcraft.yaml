@@ -110,7 +110,7 @@ config:
       description: Retries for a failed upstream request. Unset uses LiteLLM's default.
     request-timeout:
       type: int
-      description: Seconds before an upstream request fails. Unset uses LiteLLM's default.
+      description: Seconds before an upstream request fails, at least 1. Unset uses LiteLLM's default.
     fallbacks:
       type: string
       default: ""
@@ -158,5 +158,6 @@ config:
       default: ""
       description: >
         Additional environment variables for LiteLLM, as KEY=VALUE lines.
-        Variables the charm manages are refused. Put secrets in
+        Quotes are kept as part of the value. Variables the charm manages
+        are refused. Put secrets in
         credentials-secret instead.

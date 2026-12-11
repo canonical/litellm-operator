@@ -229,6 +229,7 @@ def test_unset_options_leave_litellm_defaults():
         ({"routing-strategy": "random"}, "routing-strategy must be one of"),
         ({"log-level": "loud"}, "log-level must be one of"),
         ({"num-retries": -1}, "num-retries must be 0 or more"),
+        ({"request-timeout": 0}, "request-timeout must be 1 or more"),
         ({"fallbacks": "[m]"}, "fallbacks must be a list"),
         ({"fallbacks": "[{m: other}]"}, "fallbacks must be a list"),
     ],
@@ -278,7 +279,12 @@ def test_named_options_win_over_passthrough():
     ("kwargs", "message"),
     [
         ({"litellm_settings": "{master_key: sk-x}"}, "litellm-settings must not set master_key"),
-        ({"litellm_settings": "{cache_params: {}}"}, "must not set cache_params"),
+        ({"litellm_settings": "{cache_params: {host: h}}"}, "must not set cache_params.host"),
+        ({"litellm_settings": "{cache_params: {password: p}}"}, "cache_params.password"),
+        ({"litellm_settings": "{cache_params: 1}"}, "cache_params must be a mapping"),
+        ({"extra_env": "DATABASE_HOST=db"}, "extra-env must not set DATABASE_HOST"),
+        ({"extra_env": "DATABASE_PASSWORD=x"}, "must not set DATABASE_PASSWORD"),
+        ({"extra_env": "DIRECT_URL=postgres://"}, "extra-env must not set DIRECT_URL"),
         ({"router_settings": "{redis_host: h}"}, "router-settings must not set redis_host"),
         ({"router_settings": "{num_workers: 4}"}, "must not set num_workers"),
         ({"litellm_settings": "{store_model_in_db: true}"}, "must not set store_model_in_db"),
@@ -296,3 +302,9 @@ def test_charm_owned_settings_are_refused(kwargs, message):
     """FR-022: the passthrough cannot set what the charm manages."""
     with pytest.raises(ConfigError, match=message):
         render(models=MODEL, **kwargs)
+
+
+def test_cache_tuning_is_the_operators():
+    """FR-025: response cache settings other than its connection pass through."""
+    rendered = render(models=MODEL, litellm_settings="{cache: true, cache_params: {ttl: 600}}")
+    assert rendered.config["litellm_settings"]["cache_params"] == {"ttl": 600}

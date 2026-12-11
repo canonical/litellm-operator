@@ -2,6 +2,8 @@
 # See LICENSE file for licensing details.
 """State-transition tests for the LiteLLM charm."""
 
+import dataclasses
+
 import pytest
 from ops import ActiveStatus, BlockedStatus, WaitingStatus, pebble, testing
 
@@ -259,4 +261,16 @@ def test_conflicts_are_logged(ctx, caplog):
         ctx.on.config_changed(),
         _state(_container(), config={"router-settings": "{routing_strategy: least-busy}"}),
     )
-    assert "overrides router_settings.routing_strategy" in caplog.text
+    assert caplog.text.count("overrides router_settings.routing_strategy") == 1
+
+
+def test_conflicts_are_not_logged_again_while_unchanged(ctx, caplog):
+    """The conflict is logged when the configuration is applied, not on every hook."""
+    config = {"router-settings": "{routing_strategy: least-busy}"}
+    first = ctx.run(ctx.on.config_changed(), _state(_container(), config=config))
+    container = dataclasses.replace(
+        first.get_container(CONTAINER), service_statuses={SERVICE: pebble.ServiceStatus.ACTIVE}
+    )
+    caplog.clear()
+    ctx.run(ctx.on.update_status(), _state(container, config=config))
+    assert "overrides" not in caplog.text

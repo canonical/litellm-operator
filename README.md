@@ -85,7 +85,7 @@ Spend is calculated from the price map bundled in the image. Set prices on a mod
 |---|---|---|
 | `routing-strategy` | `simple-shuffle` | How requests are spread across entries with the same name. |
 | `num-retries` | LiteLLM's | Retries for a failed upstream request. |
-| `request-timeout` | LiteLLM's | Seconds before an upstream request fails. |
+| `request-timeout` | LiteLLM's | Seconds before an upstream request fails, at least 1. |
 | `fallbacks` | | YAML list of `{model: [fallback, ...]}`. |
 | `log-level` | `INFO` | Workload log level. |
 | `log-request-content` | `false` | Whether prompts and completions may be logged. |
