@@ -79,6 +79,20 @@ Without the relation the proxy serves with the master key only. Once a deploymen
 
 Spend is calculated from the price map bundled in the image. Set prices on a model entry for models the map does not know, such as your own. To use a newer full map, set `model-cost-map-url` to an address serving a file in [LiteLLM's format](https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json). The unit status says so if that map cannot be used.
 
+### Pass-through endpoints
+
+For a model server whose API is not OpenAI-compatible, such as a decision model's `/v1/systemone`, list a route the proxy forwards unchanged. `credential` names the key in the secret sent to the model server as its bearer token:
+
+```shell
+juju config litellm pass-through-endpoints='
+- path: /v1/systemone
+  target: https://10.161.36.211/v1/systemone
+  credential: decision
+'
+```
+
+Clients call `https://<proxy>/v1/systemone` with the master key or a virtual key, as for the OpenAI routes. The model server sees only the credential.
+
 ### Options
 
 | Option | Default | Effect |
