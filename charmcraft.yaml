@@ -119,6 +119,16 @@ config:
         Additional raw LiteLLM `model_list` entries as a YAML list, served
         together with `models`. Refer to keys in `credentials-secret` as
         `os.environ/LITELLM_CREDENTIAL_<KEY>`, upper-cased with `-` as `_`.
+    pass-through-endpoints:
+      type: string
+      default: ""
+      description: >
+        Routes LiteLLM forwards to an upstream unchanged, as a YAML list, for
+        an API that is not OpenAI-compatible, such as a decision model's
+        `/v1/systemone`. Each entry has `path`, the route on the proxy;
+        `target`, the upstream address the request is sent to; and optionally
+        `credential`, the key in `credentials-secret` sent to the upstream as
+        its bearer token. Callers need the master key or a virtual key.
     model-cost-map-url:
       type: string
       default: ""

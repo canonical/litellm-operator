@@ -345,3 +345,54 @@ def test_parse_endpoint():
     )
     with pytest.raises(ConfigError, match="invalid endpoint"):
         parse_endpoint("no-port")
+
+
+# --- Pass-through endpoints (requirements/002) ---------------------------------
+
+PASS_THROUGH = (
+    "[{path: /v1/systemone, target: 'https://10.0.0.2/v1/systemone', credential: openai}]"
+)
+MODELS = "[{name: m, model: openai/x}]"
+
+
+def test_a_pass_through_route_forwards_with_the_upstream_key():
+    """FR-001, FR-002, FR-003: a LiteLLM key is required and the upstream's key is sent on."""
+    rendered = render(models=MODELS, pass_through=PASS_THROUGH)
+    (endpoint,) = rendered.config["general_settings"]["pass_through_endpoints"]
+    assert endpoint == {
+        "path": "/v1/systemone",
+        "target": "https://10.0.0.2/v1/systemone",
+        "auth": True,
+        "headers": {"Authorization": f"Bearer os.environ/{credential_variable('openai')}"},
+    }
+    assert "sk-upstream" not in rendered.config_yaml
+
+
+def test_a_route_without_a_credential_sends_no_key():
+    rendered = render(models=MODELS, pass_through="[{path: /v1/systemone, target: 'http://h/x'}]")
+    (endpoint,) = rendered.config["general_settings"]["pass_through_endpoints"]
+    assert "headers" not in endpoint and endpoint["auth"] is True
+
+
+def test_no_pass_through_routes_by_default():
+    assert "pass_through_endpoints" not in render(models=MODELS).config["general_settings"]
+
+
+@pytest.mark.parametrize(
+    ("routes", "message"),
+    [
+        ("{path: /x}", "pass-through-endpoints must be a YAML list"),
+        ("[{target: 'http://h'}]", "needs a path"),
+        ("[{path: 'v1/x', target: 'http://h'}]", "needs a path"),
+        ("[{path: '/v1/*', target: 'http://h'}]", "needs a path"),
+        ("[{path: /x, target: 'ftp://h'}]", "http or https"),
+        ("[{path: /x, target: 'http://h', credential: nope}]", "has no key 'nope'"),
+        ("[{path: /x, target: 'http://h', credential: master-key}]", "has no key 'master-key'"),
+        ("[{path: /x, target: 'http://h', auth: false}]", "unknown field 'auth'"),
+        ("[{path: /x, target: 'http://h'}, {path: /x, target: 'http://g'}]", "repeats the path"),
+    ],
+)
+def test_invalid_pass_through_routes_name_the_problem(routes, message):
+    """FR-004."""
+    with pytest.raises(ConfigError, match=message):
+        render(models=MODELS, pass_through=routes)

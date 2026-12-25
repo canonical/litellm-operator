@@ -117,6 +117,8 @@ class Inputs:
     database_url: str = ""
     # From the valkey relation. None without one.
     store: StoreSettings | None = None
+    # Routes LiteLLM forwards as they are, such as a decision API (002).
+    pass_through: str = ""
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,9 @@ def render(inputs: Inputs) -> Rendered:
             "master_key": "os.environ/LITELLM_MASTER_KEY",
         },
     }
+    pass_through = _pass_through_endpoints(inputs.pass_through, secret)
+    if pass_through:
+        config["general_settings"]["pass_through_endpoints"] = pass_through
     if inputs.store is not None:
         # Shared by every unit: rate limits, spend counters and locks, and the
         # router's usage and cooldowns, which LiteLLM attaches to it (FR-026).
@@ -445,6 +450,43 @@ def _structured_entry(entry: Any, index: int, secret: Mapping[str, str]) -> dict
                 raise ConfigError(f"{where}: {option} must be a number of 0 or more")
             params[param] = cost
     return {"model_name": name, "litellm_params": params}
+
+
+_PASS_THROUGH_FIELDS = {"path", "target", "credential"}
+_PASS_THROUGH_PATH = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
+
+
+def _pass_through_endpoints(text: str, secret: Mapping[str, str]) -> list[dict[str, Any]]:
+    """LiteLLM's pass_through_endpoints, each needing a LiteLLM key (002 FR-001 to FR-004).
+
+    A request to ``path`` is sent on to ``target`` with its body unchanged. The
+    upstream's key, when it has one, comes from ``credential`` in the secret
+    and replaces the caller's ``Authorization``.
+    """
+    endpoints: list[dict[str, Any]] = []
+    for index, entry in enumerate(_load_list(text, "pass-through-endpoints"), start=1):
+        where = f"pass-through-endpoints entry {index}"
+        if not isinstance(entry, dict):
+            raise ConfigError(f"{where} must be a mapping")
+        unknown = sorted(set(entry) - _PASS_THROUGH_FIELDS)
+        if unknown:
+            raise ConfigError(f"{where} has unknown field {unknown[0]!r}")
+        path, target = entry.get("path"), entry.get("target")
+        if not isinstance(path, str) or not _PASS_THROUGH_PATH.match(path):
+            raise ConfigError(f"{where} needs a path such as /v1/systemone")
+        if path in (e["path"] for e in endpoints):
+            raise ConfigError(f"{where} repeats the path {path}")
+        if not isinstance(target, str) or not target.startswith(("http://", "https://")):
+            raise ConfigError(f"{where}: target must be an http or https address")
+        endpoint: dict[str, Any] = {"path": path, "target": target, "auth": True}
+        credential = entry.get("credential")
+        if credential is not None:
+            if credential not in secret or credential in (MASTER_KEY, ENCRYPTION_KEY):
+                raise ConfigError(f"{where}: credentials-secret has no key {credential!r}")
+            reference = f"os.environ/{credential_variable(credential)}"
+            endpoint["headers"] = {"Authorization": f"Bearer {reference}"}
+        endpoints.append(endpoint)
+    return endpoints
 
 
 def _raw_entry(entry: Any, index: int, secret: Mapping[str, str]) -> dict[str, Any]:

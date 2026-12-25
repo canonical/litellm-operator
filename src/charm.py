@@ -370,6 +370,7 @@ class LiteLLMCharm(ops.CharmBase):
             litellm_settings=str(self.config.get("litellm-settings", "")),
             router_settings=str(self.config.get("router-settings", "")),
             extra_env=str(self.config.get("extra-env", "")),
+            pass_through=str(self.config.get("pass-through-endpoints", "")),
         )
         try:
             if not litellm_config.has_models(inputs):
